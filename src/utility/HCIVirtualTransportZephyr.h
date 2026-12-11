@@ -40,5 +40,8 @@ class HCIVirtualTransportZephyrClass : public HCITransportInterface {
     virtual size_t write(const uint8_t* data, size_t length);
   
   private:
+    void flush();
+
     RingBufferN<258> rxbuf;
+    bool active = false;
 };
