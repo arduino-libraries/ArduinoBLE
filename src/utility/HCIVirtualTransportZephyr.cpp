@@ -21,6 +21,7 @@
 
 #include "HCIVirtualTransportZephyr.h"
 #include "HCI.h"
+#include "HCIMurata1DXZephyr.h"
 
 #include <zephyr/bluetooth/buf.h>
 #include <zephyr/bluetooth/hci.h>
@@ -70,7 +71,6 @@ static int cyw4343_set_baudrate(const struct device *uart, uint32_t baudrate) {
 }
 
 static int cyw4343_download_firmware(const struct device *uart) {
-  #define MURATA_NODE DT_CHILD(DT_CHOSEN(zephyr_bt_hci), murata_1dx)
   uint32_t operational_speed = DT_PROP_OR(MURATA_NODE, hci_operation_speed, 115200);
   uint32_t fw_download_speed = DT_PROP_OR(MURATA_NODE, fw_download_speed, 115200);
 
@@ -131,7 +131,13 @@ HCIVirtualTransportZephyrClass::~HCIVirtualTransportZephyrClass() {
 
 int HCIVirtualTransportZephyrClass::begin() {
   k_fifo_init(&rx_queue);
-  bt_enable_raw(__rx_queue);
+  // -EALREADY: a transport that end() does not close is still open from an
+  // earlier begin(), and can be used as it is.
+  int err = bt_enable_raw(__rx_queue);
+  if (err && err != -EALREADY) {
+    return 0;
+  }
+  active = true;
 
 #if CONFIG_BT_HCI_SETUP || CONFIG_CYW4343W_MURATA_1DX
   const struct device *uart = DEVICE_DT_GET(DT_PARENT(DT_CHOSEN(zephyr_bt_hci)));
@@ -171,7 +177,30 @@ int HCIVirtualTransportZephyrClass::begin() {
 }
 
 void HCIVirtualTransportZephyrClass::end() {
+  if (!active) {
+    return;
+  }
+  active = false;
 
+#if CONFIG_CYW4343W_MURATA_1DX
+  // Close the HCI transport and power the controller off
+  murata_1dx_close();
+#else
+  // Controller reset stops what this session started: advertising, scanning, connections.
+  flush();
+  HCI.reset();
+#endif
+
+  flush();
+}
+
+// Drops what the controller sent and nobody read.
+void HCIVirtualTransportZephyrClass::flush() {
+  struct net_buf *buf;
+  while ((buf = (struct net_buf *) k_fifo_get(__rx_queue, K_NO_WAIT)) != NULL) {
+    net_buf_unref(buf);
+  }
+  rxbuf.clear();
 }
 
 void HCIVirtualTransportZephyrClass::wait(unsigned long timeout) {
