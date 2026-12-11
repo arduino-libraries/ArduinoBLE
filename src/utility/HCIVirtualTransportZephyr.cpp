@@ -45,19 +45,15 @@ enum {
   HCI_VND_OP_SET_BAUDRATE = 0xFC18,
 };
 
-static int cyw4343_set_baudrate(const struct device *uart, uint32_t baudrate) {
-    struct __attribute__ ((packed)) {
-      uint16_t zero;
-      uint32_t baud;
-    } param = { 0, baudrate };
-
+// Changes the baudrate of the host UART only.
+static int host_set_baudrate(const struct device *uart, uint32_t baudrate) {
 	struct uart_config uart_cfg;
 	if (uart_config_get(uart, &uart_cfg)) {
 		return -1;
 	}
 
-    if (HCI.sendCommand(HCI_VND_OP_SET_BAUDRATE, sizeof(param), (void *) &param)) {
-      return -1;
+    if (uart_cfg.baudrate == baudrate) {
+        return 0;
     }
 
     uart_cfg.baudrate = baudrate;
@@ -69,10 +65,34 @@ static int cyw4343_set_baudrate(const struct device *uart, uint32_t baudrate) {
     return 0;
 }
 
+// Asks the controller to switch baudrate, then follows it on the host side.
+// The controller answers at the old baudrate.
+static int cyw4343_set_baudrate(const struct device *uart, uint32_t baudrate) {
+    struct __attribute__ ((packed)) {
+      uint16_t zero;
+      uint32_t baud;
+    } param = { 0, baudrate };
+
+    if (HCI.sendCommand(HCI_VND_OP_SET_BAUDRATE, sizeof(param), (void *) &param)) {
+      return -1;
+    }
+
+    return host_set_baudrate(uart, baudrate);
+}
+
 static int cyw4343_download_firmware(const struct device *uart) {
   #define MURATA_NODE DT_CHILD(DT_CHOSEN(zephyr_bt_hci), murata_1dx)
-  uint32_t operational_speed = DT_PROP_OR(MURATA_NODE, hci_operation_speed, 115200);
-  uint32_t fw_download_speed = DT_PROP_OR(MURATA_NODE, fw_download_speed, 115200);
+  // The controller always starts at the bus default speed, after power on
+  // and after the firmware is launched.
+  uint32_t default_speed = DT_PROP_OR(DT_PARENT(DT_CHOSEN(zephyr_bt_hci)), current_speed, 115200);
+  uint32_t operational_speed = DT_PROP_OR(MURATA_NODE, hci_operation_speed, default_speed);
+  uint32_t fw_download_speed = DT_PROP_OR(MURATA_NODE, fw_download_speed, default_speed);
+
+  // The controller has just been powered on: talk to it at the default speed,
+  // whatever speed an earlier begin() left the host UART at.
+  if (host_set_baudrate(uart, default_speed)) {
+    return -1;
+  }
 
   // Reset controller
   if (HCI.sendCommand(0x0C03, 0, NULL)) {
@@ -80,7 +100,7 @@ static int cyw4343_download_firmware(const struct device *uart) {
   }
 
   // Switch to fast baudrate
-  if ((operational_speed != fw_download_speed) && 
+  if ((fw_download_speed != default_speed) &&
       cyw4343_set_baudrate(uart, fw_download_speed)) {
       return -1;
   }
@@ -111,10 +131,22 @@ static int cyw4343_download_firmware(const struct device *uart) {
   // Delay after firmware loading.
   delay(250);
 
-  // Switch back to the default baudrate.
-  if ((operational_speed != fw_download_speed) && 
-      cyw4343_set_baudrate(uart, operational_speed)) {
+  // Once launched, the firmware talks at the default speed: only the host
+  // UART has to follow it, no command can reach the controller at the
+  // download speed any more.
+  if (host_set_baudrate(uart, default_speed)) {
+    return -1;
+  }
+
+  // Move the HCI link to its operational speed.
+  if (operational_speed != default_speed) {
+    if (HCI.sendCommand(0x0C03, 0, NULL)) {
       return -1;
+    }
+
+    if (cyw4343_set_baudrate(uart, operational_speed)) {
+      return -1;
+    }
   }
 
   return 0;
@@ -180,15 +212,23 @@ void HCIVirtualTransportZephyrClass::wait(unsigned long timeout) {
 
 int HCIVirtualTransportZephyrClass::available() {
   static struct net_buf *buf = NULL;
+  // Set when the previous call handed over a packet. HCI.poll() drains the
+  // transport until available() returns 0: right after a packet the caller
+  // usually has what it was waiting for (such as a command complete event),
+  // so check the queue without blocking instead of idling for 10 ms on every
+  // HCI command.
+  static bool received = false;
 
   if (rxbuf.available()) {
     return rxbuf.available();
   }
 
-  buf = (struct net_buf *) k_fifo_get(__rx_queue, K_MSEC(10));
+  buf = (struct net_buf *) k_fifo_get(__rx_queue, received ? K_NO_WAIT : K_MSEC(10));
   if (!buf) {
+    received = false;
     return 0;
   }
+  received = true;
 
   for (int i=0; i<buf->len; i++) {
     rxbuf.store_char((uint8_t)buf->data[i]);
