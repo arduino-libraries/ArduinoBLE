@@ -34,6 +34,9 @@ struct k_fifo* __rx_queue = &rx_queue;
 extern "C" int bt_h4_vnd_setup(const struct device *dev);
 
 #if CONFIG_CYW4343W_MURATA_1DX
+#include <string.h>
+#include <zephyr/sys/byteorder.h>
+
 // External firmware defines.
 extern const uint8_t brcm_patchram_buf[];
 extern const int brcm_patch_ram_length;
@@ -69,6 +72,41 @@ static int cyw4343_set_baudrate(const struct device *uart, uint32_t baudrate) {
     return 0;
 }
 
+#if CONFIG_HWINFO
+#define CYW4343_CFG_MAGIC_OFFSET    4
+#define CYW4343_CFG_BD_ADDR_OFFSET  30
+#define BD_ADDR_LEN                 6
+
+static const uint8_t cyw4343_cfg_magic[] = { 'B', 'R', 'C', 'M', 'c', 'f', 'g', 'S' };
+
+static bool cyw4343_is_cfg_record(uint16_t opcode, const uint8_t *params, uint8_t length) {
+  return opcode == HCI_VND_OP_WRITE_RAM &&
+         length >= CYW4343_CFG_MAGIC_OFFSET + sizeof(cyw4343_cfg_magic) &&
+         length >= CYW4343_CFG_BD_ADDR_OFFSET + BD_ADDR_LEN &&
+         memcmp(&params[CYW4343_CFG_MAGIC_OFFSET], cyw4343_cfg_magic, sizeof(cyw4343_cfg_magic)) == 0;
+}
+
+static bool board_bd_addr(uint8_t addr[BD_ADDR_LEN]) {
+  uint8_t id[12];
+
+  if (hwinfo_get_device_id(id, sizeof(id)) != sizeof(id)) {
+    return false;
+  }
+
+  // hwinfo gives each word big endian; the XOR does not depend on their order.
+  uint32_t uid = sys_get_be32(&id[0]) ^ sys_get_be32(&id[4]) ^ sys_get_be32(&id[8]);
+
+  addr[0] = uid;
+  addr[1] = uid >> 8;
+  addr[2] = uid >> 16;
+  addr[3] = 0x0A;
+  addr[4] = 0x61;
+  addr[5] = 0xA8;
+
+  return true;
+}
+#endif /* CONFIG_HWINFO */
+
 static int cyw4343_download_firmware(const struct device *uart) {
   #define MURATA_NODE DT_CHILD(DT_CHOSEN(zephyr_bt_hci), murata_1dx)
   uint32_t operational_speed = DT_PROP_OR(MURATA_NODE, hci_operation_speed, 115200);
@@ -101,7 +139,17 @@ static int cyw4343_download_firmware(const struct device *uart) {
       return -1;
     }
 
-    if (HCI.sendCommand(opcode, length, (void *) &brcm_patchram_buf[offset + 3])) {
+    const uint8_t *params = &brcm_patchram_buf[offset + 3];
+    uint8_t record[UINT8_MAX];
+#if CONFIG_HWINFO
+    if (offset == 0 && cyw4343_is_cfg_record(opcode, params, length)) {
+      memcpy(record, params, length);
+      if (board_bd_addr(&record[CYW4343_CFG_BD_ADDR_OFFSET])) {
+        params = record;
+      }
+    }
+#endif
+    if (HCI.sendCommand(opcode, length, (void *) params)){
       return -1;
     }
 
