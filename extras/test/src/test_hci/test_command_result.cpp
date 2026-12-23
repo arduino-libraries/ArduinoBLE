@@ -19,6 +19,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "BLECharacteristic.h"
+#include "BLEProperty.h"
+#include "BLEService.h"
+#include "GATT.h"
 #include "HCI.h"
 #include "HCIScriptedTransport.h"
 #include "btct.h"
@@ -113,4 +117,34 @@ TEST_CASE("Address, random number and RSSI are read correctly when another event
 
   HCIScriptedTransport.commandReply = [](uint16_t) { return Bytes{ (uint8_t)CONNECTION, 0x00, 0xc4 }; };
   REQUIRE(HCI.readRssi(CONNECTION) == -60);
+}
+
+TEST_CASE("Command results of unexpected size do not damage other data", "[ArduinoBLE::HCI]")
+{
+  // Never deleted, like the global objects of a sketch. The value gets handle 3.
+  static BLEService* service = new BLEService("180A");
+  static BLECharacteristic* characteristic = new BLECharacteristic("2A00", BLEWriteWithoutResponse, 20);
+  service->addCharacteristic(*characteristic);
+  GATT.addService(*service);
+
+  HCIScriptedTransport.reset();
+  // LE Connection Complete
+  HCIScriptedTransport.queueEvent(0x3e, { 0x01, 0x00, (uint8_t)CONNECTION, 0x00, 0x01, 0x00, 1, 2, 3, 4, 5, 6,
+                                          0x18, 0x00, 0x00, 0x00, 0x48, 0x00, 0x00 });
+
+  const Bytes noStatus = { 0x01, 0x00, 0x00 };
+  const Bytes tooLong(68, 0xee);
+
+  for (const Bytes& commandComplete : { noStatus, tooLong }) {
+    CAPTURE(commandComplete.size());
+    characteristic->writeValue("old");
+
+    // The library stores the first half of this write until the second half arrives.
+    HCIScriptedTransport.queue({ 0x02, (uint8_t)CONNECTION, 0x20, 0x08, 0x00, 0x08, 0x00, 0x04, 0x00, 0x52, 0x03, 0x00, 'h' });
+    HCIScriptedTransport.queueEvent(0x0e, commandComplete);
+    HCIScriptedTransport.queue({ 0x02, (uint8_t)CONNECTION, 0x10, 0x04, 0x00, 'e', 'l', 'l', 'o' });
+    HCI.poll();
+
+    CHECK(Bytes(characteristic->value(), characteristic->value() + characteristic->valueLength()) == Bytes{ 'h', 'e', 'l', 'l', 'o' });
+  }
 }
