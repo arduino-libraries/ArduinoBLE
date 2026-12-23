@@ -30,6 +30,7 @@ jobs:
           runtime-paths: |
             - extras/test/build/bin/TEST_TARGET_UUID
             - extras/test/build/bin/TEST_TARGET_DISC_DEVICE
+            - extras/test/build/bin/TEST_TARGET_HCI
             - extras/test/build/bin/TEST_TARGET_ADVERTISING_DATA
           coverage-exclude-paths: |
             - '*/extras/test/*'

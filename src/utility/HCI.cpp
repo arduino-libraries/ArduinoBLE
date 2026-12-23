@@ -997,7 +997,11 @@ void HCIClass::handleEventPkt(uint8_t /*plen*/, uint8_t pdata[])
     _cmdCompleteOpcode = cmdCompleteHeader->opcode;
     _cmdCompleteStatus = cmdCompleteHeader->status;
     _cmdResponseLen = pdata[1] - sizeof(CmdComplete);
-    _cmdResponse = &pdata[sizeof(HCIEventHdr) + sizeof(CmdComplete)];
+    if (_cmdResponseLen > sizeof(_cmdResponse)) {
+      _cmdResponseLen = sizeof(_cmdResponse);
+    }
+    // copy the result, pdata is overwritten when the next packet is received
+    memcpy(_cmdResponse, &pdata[sizeof(HCIEventHdr) + sizeof(CmdComplete)], _cmdResponseLen);
 
   }
   else if (eventHdr->evt == EVT_CMD_STATUS)
