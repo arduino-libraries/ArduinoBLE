@@ -1760,7 +1760,7 @@ bool ATTClass::discoverDescriptors(uint16_t connectionHandle, BLERemoteDevice* d
           //
           // See section 3.4.3.2 ATT_FIND_INFORMATION_RSP of Bluetooth Core Specification 5.3.
           //
-          uint8_t uuidLen = responseBuffer[1] == 1 ? 2 : 16;
+          uint8_t uuidLen = responseBuffer[1] == 0x01 ? 2 : 16;
           uint16_t lengthPerDescriptor = uuidLen + 2;
 
           for (int i = 2; i < respLength; i += lengthPerDescriptor) {
