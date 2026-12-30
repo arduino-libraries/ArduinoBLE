@@ -75,6 +75,7 @@ set(TEST_TARGET_DISC_DEVICE_SRCS
   # Test files
   ${COMMON_TEST_SRCS}
   src/test_discovered_device/test_discovered_device.cpp
+  src/test_discovered_device/test_descriptors.cpp
   # DUT files
   ${DUT_SRCS}
   # Fake classes files
