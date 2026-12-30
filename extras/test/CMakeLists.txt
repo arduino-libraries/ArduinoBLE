@@ -101,6 +101,7 @@ set(TEST_TARGET_CHARACTERISTIC_SRCS
   ${COMMON_TEST_SRCS}
   src/test_characteristic/test_permissions.cpp
   src/test_characteristic/test_writeValue.cpp
+  src/test_characteristic/test_readDescriptor.cpp
   # DUT files
   ${DUT_SRCS}
   # Fake classes files
@@ -137,7 +138,7 @@ target_include_directories(TEST_TARGET_CHARACTERISTIC_DATA PUBLIC include/test_a
 
 target_compile_definitions(TEST_TARGET_DISC_DEVICE PUBLIC FAKE_GAP)
 target_compile_definitions(TEST_TARGET_ADVERTISING_DATA PUBLIC FAKE_BLELOCALDEVICE)
-target_compile_definitions(TEST_TARGET_CHARACTERISTIC_DATA PUBLIC FAKE_BLELOCALDEVICE)
+target_compile_definitions(TEST_TARGET_CHARACTERISTIC_DATA PUBLIC FAKE_BLELOCALDEVICE FAKE_HCI)
 
 ##########################################################################
 
