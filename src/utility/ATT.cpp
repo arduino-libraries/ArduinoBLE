@@ -1093,15 +1093,17 @@ void ATTClass::readOrReadBlobReq(uint16_t connectionHandle, uint16_t mtu, uint8_
     
     uint16_t valueLength = descriptor->valueSize();
 
-    if (offset >= valueLength) {
+    if (offset > valueLength) {
       sendError(connectionHandle, opcode, handle, ATT_ECODE_INVALID_OFFSET);
       return;
     }
 
     valueLength = min(mtu - responseLength, valueLength - offset);
-
-    memcpy(&response[responseLength], descriptor->value() + offset, valueLength);
-    responseLength += valueLength;
+    
+    if (valueLength) {
+      memcpy(&response[responseLength], descriptor->value() + offset, valueLength);
+      responseLength += valueLength;
+    }
   }
   if(holdResponse){
     memcpy(holdBuffer, response, responseLength);
